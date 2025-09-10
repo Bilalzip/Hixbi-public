@@ -1,0 +1,153 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+
+model User {
+  id            String        @id @db.Uuid @default(dbgenerated("gen_random_uuid()"))
+  name          String?
+  email         String?       @unique
+  password      String?
+  emailVerified Boolean       @default(false)
+  chats         ChatSession[]
+  subscription  Subscription?
+  usage         Usage[]
+  createdAt     DateTime      @default(now())
+   // NEW back-relation
+  documents     Document[]    // ← satisfies Document.user
+}
+
+model ChatSession {
+  id        String        @id @db.Uuid @default(dbgenerated("gen_random_uuid()"))
+  title     String?
+  userId    String?       @db.Uuid
+  user      User?         @relation(fields: [userId], references: [id])
+  messages  ChatMessage[]
+  createdAt DateTime      @default(now())
+    // NEW back-relation
+  documents Document[]    // ← satisfies Document.session
+}
+
+model ChatMessage {
+  id        String        @id @db.Uuid @default(dbgenerated("gen_random_uuid()"))
+  content   String
+  role      Role
+  sessionId String        @db.Uuid
+  session   ChatSession   @relation(fields: [sessionId], references: [id])
+  createdAt DateTime      @default(now())
+  model     String?
+}
+
+model PasswordReset {
+  id        String   @id @db.Uuid @default(dbgenerated("gen_random_uuid()"))
+  email     String   @unique
+  code      String
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model EmailVerification {
+  id        String   @id @db.Uuid @default(dbgenerated("gen_random_uuid()"))
+  email     String   @unique
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+model Subscription {
+  id                    String   @id @db.Uuid @default(dbgenerated("gen_random_uuid()"))
+  userId                String   @unique @db.Uuid
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  plan                  SubscriptionPlan    @default(FREE)
+  status                SubscriptionStatus   @default(ACTIVE)
+
+  // PayPal specific fields
+  paypalSubscriptionId  String?  @unique
+  paypalPlanId          String?
+
+  currentPeriodStart    DateTime @default(now())
+  currentPeriodEnd      DateTime @default(dbgenerated("now() + interval '1 month'"))
+  cancelAtPeriodEnd     Boolean  @default(false)
+
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
+model Usage {
+  id          String   @id @db.Uuid @default(dbgenerated("gen_random_uuid()"))
+  userId      String   @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  messagesUsed     Int      @default(0)
+  chatSessionsUsed Int      @default(0)
+
+  // Reset monthly
+  periodStart      DateTime @default(now())
+  periodEnd        DateTime @default(dbgenerated("now() + interval '1 month'"))
+
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([userId, periodStart])
+}
+
+// NEW: Webhook idempotency/audit
+model PaypalEvent {
+  id         String   @id              // PayPal event id
+  type       String
+  receivedAt DateTime @default(now())
+  raw        Json
+  note       String?
+}
+
+enum SubscriptionPlan {
+  FREE
+  PRO
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELLED
+  EXPIRED
+  SUSPENDED
+  PENDING
+  UNKNOWN   // <-- add this so webhook can set fallback safely
+}
+
+
+
+
+// Added for the attachemnt 
+
+model Document {
+  id         String      @id @db.Uuid @default(dbgenerated("gen_random_uuid()"))
+  userId     String      @db.Uuid
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  sessionId  String?     @db.Uuid
+  session    ChatSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  title      String
+  mimeType   String
+  size       Int
+  gcsBucket  String
+  gcsObject  String
+  text       String?     // extracted text (optional, for RAG)
+  createdAt  DateTime    @default(now())
+
+  @@index([sessionId])
+}
+
+
+enum Role {
+  user
+  assistant
+}
